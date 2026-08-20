@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <link rel="stylesheet" href="options.css">
+  <title>汉谚混写转换器 - 设置</title>
+</head>
+<body>
+  <main>
+    <h1>汉谚混写转换器设置</h1>
+    <p class="hint">
+      默认使用内置的 22 万词条本地词典，毫秒级转换、无需 Key、不消耗额度。
+      Key 只保存在本机浏览器（chrome.storage.local），请求直接从扩展发往你填写的 API 地址。
+    </p>
+
+    <label for="engine">转换引擎</label>
+    <select id="engine">
+      <option value="local">本地词典（快，免费，默认）</option>
+      <option value="llm">纯 AI（慢但更准，需 API Key）</option>
+    </select>
+    <p class="note">
+      纯 AI 模式下页面加载时也会自动调 LLM；本地模式随时可在弹窗里点「AI 精修本页」补一次。
+    </p>
+
+    <label for="apiKey">API Key（仅 AI 模式需要）</label>
+    <div class="key-row">
+      <input type="password" id="apiKey" placeholder="sk-..." autocomplete="off" spellcheck="false">
+      <button id="showKey" type="button">显示</button>
+    </div>
+
+    <label for="baseUrl">Base URL（OpenAI 兼容接口）</label>
+    <input type="text" id="baseUrl" placeholder="https://api.openai.com/v1" spellcheck="false">
+    <p class="note">
+      例如 DeepSeek：https://api.deepseek.com/v1；Ollama 本地：http://localhost:11434/v1（注意 Ollama 无需 Key）。
+    </p>
+
+    <label for="model">模型</label>
+    <input type="text" id="model" list="model-list" placeholder="chat-latest" spellcheck="false">
+    <datalist id="model-list">
+      <option value="chat-latest"></option>
+      <option value="gpt-4o-mini"></option>
+      <option value="gpt-4.1-mini"></option>
+      <option value="deepseek-chat"></option>
+    </datalist>
+
+    <label for="displayMode">显示模式</label>
+    <select id="displayMode">
+      <option value="replace">替换模式：한국 → 韓國</option>
+      <option value="annotate">注释模式：韓國(한국)</option>
+    </select>
+
+    <div class="row">
+      <div>
+        <label for="chunkSize">分块大小（字符）</label>
+        <input type="number" id="chunkSize" min="200" max="5000" step="100">
+      </div>
+      <div>
+        <label for="maxConcurrent">并发数</label>
+        <input type="number" id="maxConcurrent" min="1" max="5" step="1">
+      </div>
+    </div>
+
+    <div class="actions">
+      <button id="test" type="button">测试连接</button>
+      <button id="save" type="button" class="primary">保存</button>
+    </div>
+    <div id="status" class="status"></div>
+  </main>
+  <script src="options.js"></script>
+</body>
+</html>

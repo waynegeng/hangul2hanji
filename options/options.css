@@ -1,0 +1,102 @@
+body {
+  font-family: "Segoe UI", "Microsoft YaHei", sans-serif;
+  background: #f6f8fa;
+  margin: 0;
+  padding: 24px;
+}
+main {
+  max-width: 560px;
+  margin: 0 auto;
+  background: #fff;
+  border: 1px solid #d0d7de;
+  border-radius: 10px;
+  padding: 24px;
+}
+h1 {
+  font-size: 18px;
+  margin: 0 0 8px;
+}
+.hint {
+  color: #57606a;
+  font-size: 13px;
+  margin: 0 0 18px;
+}
+label {
+  display: block;
+  font-weight: 600;
+  margin: 14px 0 4px;
+  font-size: 13px;
+}
+input[type="text"],
+input[type="password"],
+input[type="number"],
+select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  font-size: 13px;
+}
+.key-row {
+  display: flex;
+  gap: 8px;
+}
+.key-row input {
+  flex: 1;
+}
+.key-row button {
+  width: 56px;
+}
+.note {
+  color: #57606a;
+  font-size: 12px;
+  margin: 4px 0 0;
+}
+.row {
+  display: flex;
+  gap: 12px;
+}
+.row > div {
+  flex: 1;
+}
+.actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 20px;
+}
+button {
+  padding: 8px 16px;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+  font-size: 13px;
+}
+button:hover {
+  background: #f3f4f6;
+}
+button.primary {
+  background: #1f6feb;
+  border-color: #1f6feb;
+  color: #fff;
+}
+button.primary:hover {
+  background: #1a5fd0;
+}
+.status {
+  margin-top: 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #eef2f7;
+  font-size: 13px;
+  min-height: 16px;
+}
+.status.ok {
+  background: #dafbe1;
+  color: #116329;
+}
+.status.err {
+  background: #ffebe9;
+  color: #cf222e;
+}

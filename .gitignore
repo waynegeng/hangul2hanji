@@ -1,0 +1,10 @@
+# OS / editor junk
+.DS_Store
+Thumbs.db
+*.log
+
+# Node
+node_modules/
+
+# Local temp
+*.tmp
