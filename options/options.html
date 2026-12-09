@@ -8,64 +8,34 @@
 <body>
   <main>
     <h1>汉谚混写转换器设置</h1>
-    <p class="hint">
-      默认使用内置的 22 万词条本地词典，毫秒级转换、无需 Key、不消耗额度。
-      Key 只保存在本机浏览器（chrome.storage.local），请求直接从扩展发往你填写的 API 地址。
-    </p>
+    <p class="hint">启用后，含韩文的段落会发往下方的 AI 服务。模型结合整段语境选择汉字，存疑的词保留韩文。API Key 和转换缓存保存在本机。</p>
 
-    <label for="engine">转换引擎</label>
-    <select id="engine">
-      <option value="local">本地词典（快，免费，默认）</option>
-      <option value="llm">纯 AI（慢但更准，需 API Key）</option>
-    </select>
-    <p class="note">
-      纯 AI 模式下页面加载时也会自动调 LLM；本地模式随时可在弹窗里点「AI 精修本页」补一次。
-    </p>
-
-    <label for="apiKey">API Key（仅 AI 模式需要）</label>
+    <label for="baseUrl">API 地址（OpenAI 兼容接口）</label>
+    <input type="text" id="baseUrl" placeholder="https://api.openai.com/v1" spellcheck="false">
+    <label for="model">模型</label>
+    <input type="text" id="model" placeholder="填写服务商提供的模型名" spellcheck="false">
+    <label for="apiKey">API Key</label>
     <div class="key-row">
       <input type="password" id="apiKey" placeholder="sk-..." autocomplete="off" spellcheck="false">
       <button id="showKey" type="button">显示</button>
     </div>
-
-    <label for="baseUrl">Base URL（OpenAI 兼容接口）</label>
-    <input type="text" id="baseUrl" placeholder="https://api.openai.com/v1" spellcheck="false">
-    <p class="note">
-      例如 DeepSeek：https://api.deepseek.com/v1；Ollama 本地：http://localhost:11434/v1（注意 Ollama 无需 Key）。
-    </p>
-
-    <label for="model">模型</label>
-    <input type="text" id="model" list="model-list" placeholder="chat-latest" spellcheck="false">
-    <datalist id="model-list">
-      <option value="chat-latest"></option>
-      <option value="gpt-4o-mini"></option>
-      <option value="gpt-4.1-mini"></option>
-      <option value="deepseek-chat"></option>
-    </datalist>
+    <p class="note">连接本机免鉴权服务时可留空，例如 http://localhost:11434/v1。</p>
 
     <label for="displayMode">显示模式</label>
     <select id="displayMode">
-      <option value="replace">替换模式：한국 → 韓國</option>
-      <option value="annotate">注释模式：韓國(한국)</option>
+      <option value="replace">替换 · 韓國</option>
+      <option value="annotate">注释 · 韓國(한국)</option>
     </select>
-
-    <div class="row">
-      <div>
-        <label for="chunkSize">分块大小（字符）</label>
-        <input type="number" id="chunkSize" min="200" max="5000" step="100">
-      </div>
-      <div>
-        <label for="maxConcurrent">并发数</label>
-        <input type="number" id="maxConcurrent" min="1" max="5" step="1">
-      </div>
-    </div>
+    <label for="maxConcurrent">每个页面框架同时转换的段落数</label>
+    <input type="number" id="maxConcurrent" min="1" max="5" step="1">
 
     <div class="actions">
       <button id="test" type="button">测试连接</button>
       <button id="save" type="button" class="primary">保存</button>
     </div>
-    <div id="status" class="status"></div>
+    <div id="status" class="status" aria-live="polite"></div>
   </main>
+  <script src="../lib/settings.js"></script>
   <script src="options.js"></script>
 </body>
 </html>

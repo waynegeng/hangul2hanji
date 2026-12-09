@@ -1,54 +1,57 @@
-// 冒烟测试：mock chrome + fetch，验证 background.js 的 LLM 管道
-let messageHandler = null;
+"use strict";
 
-global.importScripts = () => {}; // background 顶部加载 converter，Node 下跳过
-global.chrome = {
-  runtime: {
-    onInstalled: { addListener: () => {} },
-    onMessage: { addListener: (fn) => { messageHandler = fn; } },
-    getURL: (p) => p,
-  },
-  storage: {
-    local: {
-      get: async (defaults) => ({
-        ...defaults,
-        engine: "llm",
-        apiKey: "test-key",
-        model: "test-model",
-        displayMode: "replace",
-      }),
-      set: async () => {},
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const { webcrypto } = require("node:crypto");
+
+test("background requests, cache isolation, abstentions and retries", async () => {
+  const records = new Map();
+  const calls = [];
+  const settings = { baseUrl: "https://one.example/v1", apiKey: "fixture", model: "first" };
+  let reply = '{"edits":[]}';
+  let receive;
+  const sandbox = vm.createContext({
+    crypto: webcrypto, TextEncoder, URL, AbortController, setTimeout, clearTimeout,
+    ParagraphCache: { read: async key => records.get(key), write: async (key, edits) => records.set(key, edits) },
+    chrome: {
+      storage: { local: { get: async defaults => ({ ...defaults, ...settings }) } },
+      runtime: { onInstalled: { addListener() {} }, onMessage: { addListener: fn => { receive = fn; } } },
     },
-  },
-};
-
-require("../background.js");
-
-global.fetch = async (url, opts) => {
-  const body = JSON.parse(opts.body);
-  console.log("URL:", url);
-  console.log("MODEL:", body.model);
-  console.log("AUTH:", opts.headers.Authorization);
-  console.log("SYSTEM RULES:", body.messages[0].content.split("\n").slice(4, 7).join(" | "));
-  const converted = body.messages[1].content
-    .split("__H2H_SEP__")
-    .map((seg) => seg.replace(/한국/g, "韓國").replace(/사용/g, "使用"))
-    .join("__H2H_SEP__");
-  return { ok: true, json: async () => ({ choices: [{ message: { content: converted } }] }) };
-};
-
-(async () => {
-  const resp = await new Promise((resolve) => {
-    messageHandler({ type: "CONVERT", chunks: ["한국을 사용합니다", "한국"] }, null, resolve);
+    fetch: async (url, options) => {
+      const body = JSON.parse(options.body);
+      calls.push({ url, body });
+      return { ok: true, json: async () => ({ choices: [{ message: { content: reply } }] }) };
+    },
   });
-  console.log("RESULT:", JSON.stringify(resp));
-  if (!resp.ok) throw new Error("convert failed");
-  const [a, b] = resp.results.map((r) => r.text);
-  if (a !== "韓國을 使用합니다" || b !== "韓國") {
-    throw new Error(`unexpected output: "${a}" / "${b}"`);
+  function load(file) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "..", file), "utf8"), sandbox, { filename: file });
   }
-  console.log("SMOKE TEST PASSED");
-})().catch((e) => {
-  console.error(e);
-  process.exit(1);
+  sandbox.importScripts = (...files) => files.filter(file => file !== "lib/cache.js").forEach(load);
+  load("background.js");
+  const send = text => new Promise(resolve => receive({ type: "CONVERT", text }, {}, resolve));
+
+  const text = "어제 친구가 보고 싶었다.";
+  const [first, second] = await Promise.all([send(text), send(text)]);
+  assert.ok(first.ok && second.ok);
+  assert.equal(first.edits.length, 0);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].body.messages[1].content, text);
+  settings.displayMode = "annotate";
+  await send(text);
+  assert.equal(calls.length, 1);
+  settings.model = "second";
+  await send(text);
+  settings.baseUrl = "https://two.example/v1";
+  await send(text);
+  assert.equal(calls.length, 3);
+
+  reply = "invalid";
+  assert.equal((await send("한국")).ok, false);
+  reply = '{"edits":[{"source":"한국","occurrence":1,"hanja":"韓國"}]}';
+  const retry = await send("한국");
+  assert.equal(retry.edits[0].hanja, "韓國");
+  assert.equal(calls.length, 5);
 });
