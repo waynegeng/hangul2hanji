@@ -1,301 +1,254 @@
 (() => {
   "use strict";
 
-  const SEP = "__H2H_SEP__";
-  const HANGUL_RE = /[가-힣]/u;
-  const SKIP_TAGS = new Set([
-    "SCRIPT", "STYLE", "NOSCRIPT", "TEXTAREA", "INPUT", "SELECT", "OPTION",
-    "CODE", "PRE", "KBD", "SAMP", "VAR", "CANVAS", "SVG", "MATH", "IFRAME",
-    "OBJECT", "EMBED", "VIDEO", "AUDIO", "TEMPLATE",
-  ]);
+  const BLOCKS = "body,address,article,aside,blockquote,caption,dd,details,dialog,div,dl,dt,fieldset," +
+    "figcaption,figure,footer,form,h1,h2,h3,h4,h5,h6,header,hgroup,hr,li,main,nav,ol,p,section," +
+    "summary,table,tbody,td,tfoot,th,thead,tr,ul";
+  const SKIP = "script,style,noscript,textarea,input,select,option,code,pre,kbd,samp,var,canvas," +
+    "svg,math,iframe,object,embed,video,audio,template,[contenteditable],[hidden],[aria-hidden='true']";
+  const written = new Map();
+  const ownWrites = new WeakMap();
+  const dirty = new Set();
+  const active = new Set();
+  const failures = new Map();
+  let versions = new WeakMap();
+  let queue = [];
+  let settings = H2HSettings.defaults;
+  let paused = false;
+  let timer;
+  const observer = new MutationObserver(handleMutations);
 
-  const DEFAULTS = {
-    enabled: true,
-    engine: "local",
-    apiKey: "",
-    baseUrl: "https://api.openai.com/v1",
-    model: "chat-latest",
-    displayMode: "replace",
-    chunkSize: 1200,
-    maxConcurrent: 2,
-  };
+  function enabled() {
+    return settings.enabled && !paused && H2HSettings.canRequest(settings);
+  }
 
-  let settings = { ...DEFAULTS };
-  let blocks = []; // 所有收集过的块，用于恢复原文
-  const converted = new Set(); // 已转换的块 id
-  const convertedContainers = new Set();
-  let blockSeq = 0;
-  let busy = false;
-  let pendingEngine = null;
-  let applying = false;
-  let lastError = "";
-  let convertedCount = 0;
-  let debounce = null;
-  let refined = false;
+  function originalOf(node) {
+    const prior = written.get(node);
+    if (prior && node.data === prior.displayed) return prior.original;
+    written.delete(node);
+    return node.data;
+  }
 
-  init();
+  function write(node, value) {
+    if (node.data === value) return;
+    ownWrites.set(node, value);
+    node.data = value;
+  }
 
-  async function init() {
-    settings = await chrome.storage.local.get(DEFAULTS);
-    chrome.storage.onChanged.addListener((changes, area) => {
-      if (area !== "local") return;
-      let changed = false;
-      for (const [key, change] of Object.entries(changes)) {
-        if (key in DEFAULTS && settings[key] !== change.newValue) {
-          settings[key] = change.newValue;
-          changed = true;
+  function restoreNode(node) {
+    const prior = written.get(node);
+    if (!prior) return;
+    if (node.data === prior.displayed) write(node, prior.original);
+    written.delete(node);
+  }
+
+  function restoreSubtree(root) {
+    for (const owner of failures.keys()) {
+      if (root.contains(owner)) failures.delete(owner);
+    }
+    if (!written.size) return;
+    if (root.nodeType === Node.TEXT_NODE) return restoreNode(root);
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) restoreNode(walker.currentNode);
+  }
+
+  function resetPage() {
+    clearTimeout(timer);
+    timer = undefined;
+    dirty.clear();
+    queue = [];
+    active.clear();
+    versions = new WeakMap();
+    for (const node of written.keys()) restoreNode(node);
+    failures.clear();
+  }
+
+  function ownerOf(node) {
+    const element = node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement;
+    return element?.closest(BLOCKS) || document.body;
+  }
+
+  function invalidate(owner) {
+    if (!owner || !owner.isConnected || dirty.has(owner)) return;
+    versions.set(owner, (versions.get(owner) || 0) + 1);
+    dirty.add(owner);
+  }
+
+  function discover(root) {
+    if (root.nodeType !== Node.ELEMENT_NODE || root.closest(SKIP)) return;
+    invalidate(ownerOf(root));
+    for (const block of root.querySelectorAll(BLOCKS)) invalidate(block);
+  }
+
+  function handleMutations(records) {
+    const internal = new Set();
+    for (const change of records) {
+      if (change.type === "characterData") {
+        if (ownWrites.get(change.target) === change.target.data) {
+          internal.add(change.target);
+          continue;
         }
+        ownWrites.delete(change.target);
+        written.delete(change.target);
       }
-      if (changed) {
-        restorePage();
-        refined = false;
-        if (settings.enabled) scheduleConvert(defaultEngine());
+      if (!enabled()) continue;
+      if (change.type === "childList") {
+        for (const node of change.removedNodes) restoreSubtree(node);
       }
-    });
-    observe();
-    if (settings.enabled) scheduleConvert(defaultEngine());
-  }
-
-  function observe() {
-    const target = document.body || document.documentElement;
-    if (!target) return;
-    new MutationObserver(() => {
-      if (applying) return; // 忽略我们自己写回 DOM 引起的变更
-      if (settings.enabled) scheduleLocalConvert();
-    }).observe(target, { childList: true, subtree: true, characterData: true });
-  }
-
-  function defaultEngine() {
-    return settings.engine === "llm" && settings.apiKey ? "llm" : "local";
-  }
-
-  function scheduleConvert(engine = "local") {
-    clearTimeout(debounce);
-    debounce = setTimeout(
-      () => void convertPage(engine),
-      engine === "llm" ? 800 : 200
-    );
-  }
-
-  function hasConvertedAncestor(el) {
-    for (let cur = el.parentElement; cur && cur !== document.documentElement; cur = cur.parentElement) {
-      if (convertedContainers.has(cur)) return true;
+      const element = change.target.nodeType === Node.TEXT_NODE ? change.target.parentElement : change.target;
+      if (!element?.isConnected) continue;
+      if (change.type === "attributes") {
+        if (element.closest(SKIP)) restoreSubtree(element);
+        else discover(element);
+        invalidate(ownerOf(element.parentElement || element));
+      }
+      if (element.closest(SKIP)) continue;
+      invalidate(ownerOf(element));
+      if (change.type === "childList") {
+        for (const node of change.addedNodes) discover(node);
+      }
     }
-    return false;
+    for (const node of internal) ownWrites.delete(node);
+    if (dirty.size && timer === undefined) timer = setTimeout(flush, 90);
   }
 
-  function collectBlocks() {
-    const found = [];
-    const root = document.body || document.documentElement;
-    if (!root) return found;
-    const elements = [root, ...root.querySelectorAll("*")];
-
-    const makeBlock = (container, nodes) => {
-      const originals = nodes.map((n) => n.data);
-      const joined = originals.join(SEP);
-      if (!HANGUL_RE.test(joined)) return;
-      found.push({ id: ++blockSeq, container, nodes, originals, joined });
-    };
-
-    const push = (container, nodes) => {
-      if (!nodes.length) return;
-      const max = Math.max(200, Number(settings.chunkSize) || 1200);
-      const total = nodes.reduce((sum, n) => sum + n.data.length, 0);
-      if (total <= max) {
-        makeBlock(container, nodes);
-        return;
-      }
-      let run = [];
-      let len = 0;
-      for (const node of nodes) {
-        const cost = node.data.length;
-        if (run.length && len + cost > max) {
-          makeBlock(container, run);
-          run = [];
-          len = 0;
+  // A block owns its direct text and all inline descendants. Nested blocks are
+  // collected independently, so a link inside a sentence keeps both its context and its DOM.
+  function paragraphs(owner) {
+    const result = [];
+    let parts = [];
+    let text = "";
+    function finish() {
+      if (parts.length && /[가-힣]/u.test(text)) result.push({ text, parts });
+      parts = [];
+      text = "";
+    }
+    function visit(node) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        const original = originalOf(node);
+        if (original.length) {
+          parts.push({ node, original, start: text.length });
+          text += original;
         }
-        run.push(node);
-        len += cost;
+      } else if (node.nodeType === Node.ELEMENT_NODE) {
+        if (node.matches(BLOCKS)) finish();
+        else if (node.matches(SKIP)) text += " ";
+        else if (node.tagName === "BR") text += "\n";
+        else for (const child of node.childNodes) visit(child);
       }
-      if (run.length) makeBlock(container, run);
-    };
-
-    for (const el of elements) {
-      if (SKIP_TAGS.has(el.tagName)) continue;
-      if (el.closest("[contenteditable], [hidden]")) continue;
-      if (convertedContainers.has(el) || hasConvertedAncestor(el)) continue;
-      const nodes = Array.from(el.childNodes).filter(
-        (n) => n.nodeType === Node.TEXT_NODE && n.data.trim() !== ""
-      );
-      if (!nodes.length) continue;
-      if (!nodes.some((n) => HANGUL_RE.test(n.data))) continue;
-      push(el, nodes);
     }
-    return found;
+    for (const child of owner.childNodes) visit(child);
+    finish();
+    return result;
   }
 
-  async function convertPage(engine) {
-    if (busy) {
-      pendingEngine = engine;
-      return;
-    }
-    if (!settings.enabled) return;
-
-    busy = true;
-    try {
-      let needLocalFallback = false;
-      const fresh = collectBlocks();
-      if (!fresh.length) return;
-      blocks.push(...fresh);
-
-      const msgType = engine === "llm" ? "CONVERT" : "LOCAL_CONVERT";
-      if (engine === "llm" && !settings.apiKey) {
-        lastError = "NO_KEY";
-        return;
+  function flush() {
+    clearTimeout(timer);
+    timer = undefined;
+    if (!enabled()) return;
+    queue = queue.filter(current);
+    for (const owner of dirty) {
+      failures.delete(owner);
+      if (!owner.isConnected || owner.closest(SKIP)) continue;
+      const rect = owner.getBoundingClientRect();
+      const visible = rect.bottom > 0 && rect.top < innerHeight && rect.width > 0;
+      for (const paragraph of paragraphs(owner)) {
+        for (const { node } of paragraph.parts) {
+          const prior = written.get(node);
+          if (prior && prior.context !== paragraph.text) restoreNode(node);
+        }
+        queue.push({ ...paragraph, owner, visible, version: versions.get(owner), epoch: versions });
       }
+    }
+    dirty.clear();
+    queue.sort((a, b) => Number(b.visible) - Number(a.visible));
+    pump();
+  }
 
-      const resp = await chrome.runtime.sendMessage({
-        type: msgType,
-        chunks: fresh.map((b) => b.joined),
+  function current(job) {
+    return job.epoch === versions && versions.get(job.owner) === job.version && job.owner.isConnected;
+  }
+
+  function pump() {
+    const limit = Math.min(5, Math.max(1, Number(settings.maxConcurrent) || 2));
+    while (enabled() && queue.length && active.size < limit) {
+      const job = queue.shift();
+      if (!current(job)) continue;
+      active.add(job);
+      void convert(job).finally(() => {
+        active.delete(job);
+        pump();
       });
-      if (!resp || !resp.ok) {
-        lastError = resp?.error || "UNKNOWN";
-        if (engine === "local") refined = false;
-        return;
-      }
-
-      applying = true;
-      try {
-        let llmFailed = false;
-        for (let i = 0; i < fresh.length; i++) {
-          const block = fresh[i];
-          const r = resp.results?.[i];
-          if (!r.ok) {
-            lastError = r.error;
-            if (engine === "llm") llmFailed = true;
-            continue;
-          }
-          const parts = r.text.split(SEP);
-          const applied =
-            parts.length === block.nodes.length && applyBlock(block, parts);
-          if (!applied && engine === "llm") {
-            await fallbackBlock(block); // LLM 改动了分隔符时逐节点兜底
-          }
-        }
-        if (engine === "llm") {
-          refined = !llmFailed;
-          if (llmFailed) needLocalFallback = true; // 失败则退回本地覆盖
-        }
-      } finally {
-        applying = false;
-      }
-    } catch (e) {
-      lastError = e?.message || String(e);
-    } finally {
-      busy = false;
-      if (needLocalFallback) {
-        needLocalFallback = false;
-        scheduleConvert("local");
-        return;
-      }
-      if (pendingEngine) {
-        const next = pendingEngine;
-        pendingEngine = null;
-        scheduleConvert(next);
-      }
     }
   }
 
-  function applyBlock(block, parts) {
-    // 模型吞掉了某段原文（空段）时视为失败
-    for (let i = 0; i < block.nodes.length; i++) {
-      if (!parts[i].trim() && block.originals[i].trim()) return false;
-    }
-    for (let i = 0; i < block.nodes.length; i++) {
-      block.nodes[i].data = parts[i];
-    }
-    markConverted(block);
-    return true;
-  }
-
-  async function fallbackBlock(block) {
-    const resp = await chrome.runtime.sendMessage({
-      type: "CONVERT",
-      chunks: block.nodes.map((n) => n.data),
-    });
-    if (!resp || !resp.ok) {
-      lastError = resp?.error || "UNKNOWN";
-      return;
-    }
-    for (let i = 0; i < block.nodes.length; i++) {
-      const r = resp.results[i];
-      if (r.ok && r.text && r.text.trim()) block.nodes[i].data = r.text;
-    }
-    markConverted(block);
-  }
-
-  function markConverted(block) {
-    converted.add(block.id);
-    convertedContainers.add(block.container);
-    convertedCount += block.nodes.length;
-  }
-
-  function restorePage() {
-    applying = true;
+  async function convert(job) {
     try {
-      for (const block of blocks) {
-        if (!converted.has(block.id)) continue;
-        for (let i = 0; i < block.nodes.length; i++) {
-          block.nodes[i].data = block.originals[i];
-        }
-        converted.delete(block.id);
-        convertedContainers.delete(block.container);
-      }
-      convertedCount = 0;
-      lastError = "";
-    } finally {
-      applying = false;
+      const response = await chrome.runtime.sendMessage({ type: "CONVERT", text: job.text });
+      handleMutations(observer.takeRecords());
+      if (!current(job) || job.owner.closest(SKIP) ||
+          job.parts.some(p => !p.node.isConnected || originalOf(p.node) !== p.original)) return;
+      if (!response?.ok) throw new Error(response?.error || "无法连接扩展后台");
+      const outputs = H2HEdits.render(job.text, job.parts, response.edits, settings.displayMode);
+      job.parts.forEach(({ node, original }, i) => {
+        const displayed = outputs[i];
+        if (displayed === original) written.delete(node);
+        else written.set(node, { original, displayed, context: job.text });
+        write(node, displayed);
+      });
+    } catch (error) {
+      if (!current(job)) return;
+      for (const { node } of job.parts) restoreNode(node);
+      failures.set(job.owner, error.message);
     }
   }
 
-  chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-    if (!msg || typeof msg !== "object") return;
-    switch (msg.type) {
-      case "PING":
-        sendResponse({
-          ok: true,
-          enabled: settings.enabled,
-          engine: settings.engine,
-          busy,
-          refined,
-          convertedCount,
-          error: lastError,
-          model: settings.model,
-          displayMode: settings.displayMode,
-          hasKey: !!settings.apiKey,
-        });
-        break;
-      case "CONVERT_NOW":
-        lastError = "";
-        convertPage("local").then(() =>
-          sendResponse({ ok: true, convertedCount, error: lastError })
-        );
-        return true;
-      case "REFINE":
-        if (busy) {
-          sendResponse({ ok: false, error: "BUSY" });
-          break;
-        }
-        restorePage(); // 先还原原文，再用 LLM 从原文精修
-        convertPage("llm").then(() =>
-          sendResponse({ ok: true, convertedCount, refined, error: lastError })
-        );
-        return true;
-      case "RESET_PAGE":
-        restorePage();
-        refined = false;
-        sendResponse({ ok: true, convertedCount });
-        break;
+  function scanPage() {
+    if (enabled() && document.body) {
+      discover(document.body);
+      flush();
     }
+  }
+
+  function status() {
+    return { ok: true, paused, busy: !!(dirty.size || queue.length || active.size),
+      changed: written.size, error: failures.values().next().value || "" };
+  }
+
+  const ready = chrome.storage.local.get(H2HSettings.defaults).then(initial => {
+    settings = initial;
+    observer.observe(document.documentElement, {
+      childList: true, subtree: true, characterData: true, attributes: true,
+      attributeFilter: ["hidden", "aria-hidden", "contenteditable"],
+    });
+    scanPage();
+  });
+
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local") return;
+    void ready.then(() => {
+      const keys = Object.keys(changes).filter(key => Object.hasOwn(H2HSettings.defaults, key));
+      if (!keys.length) return;
+      for (const key of keys) settings[key] = changes[key].newValue ?? H2HSettings.defaults[key];
+      if (keys.every(key => key === "maxConcurrent")) return pump();
+      resetPage();
+      if (keys.includes("enabled")) paused = false;
+      scanPage();
+    });
+  });
+
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    if (!["PING", "RESET_PAGE", "CONVERT_NOW"].includes(message?.type)) return;
+    ready.then(() => {
+      if (message.type === "RESET_PAGE") {
+        paused = true;
+        resetPage();
+      } else if (message.type === "CONVERT_NOW") {
+        paused = false;
+        scanPage();
+      }
+      sendResponse(status());
+    }, error => sendResponse({ ok: false, error: error.message }));
+    return true;
   });
 })();

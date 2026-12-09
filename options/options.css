@@ -53,13 +53,6 @@ select {
   font-size: 12px;
   margin: 4px 0 0;
 }
-.row {
-  display: flex;
-  gap: 12px;
-}
-.row > div {
-  flex: 1;
-}
 .actions {
   display: flex;
   gap: 10px;

@@ -1,131 +1,56 @@
-const $ = (id) => document.getElementById(id);
+"use strict";
+const $ = id => document.getElementById(id);
 
 async function main() {
-  const s = await chrome.storage.local.get({
-    enabled: true,
-    apiKey: "",
-    model: "chat-latest",
-    displayMode: "replace",
-  });
-
-  $("model").textContent = s.model;
-  $("mode").textContent = s.displayMode === "annotate" ? "注释模式" : "替换模式";
-  $("engine").textContent = s.engine === "llm" ? "纯 AI 引擎" : "本地词典引擎";
-  $("toggle").textContent = s.enabled ? "停用" : "启用";
-  $("toggle").classList.toggle("primary", !s.enabled);
-  $("refine").disabled = !s.apiKey;
-
+  const settings = await chrome.storage.local.get(H2HSettings.defaults);
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  let ping = null;
-  if (tab && tab.id != null) {
-    try {
-      ping = await chrome.tabs.sendMessage(tab.id, { type: "PING" });
-    } catch {
-      ping = null;
-    }
+  let page;
+
+  function render() {
+    $("model").textContent = settings.model;
+    $("mode").textContent = settings.displayMode === "annotate" ? "注释模式" : "替换模式";
+    $("toggle").textContent = settings.enabled ? "停用自动转换" : "启用自动转换";
+    $("convert").disabled = !page?.ok || !settings.enabled || !H2HSettings.canRequest(settings);
+    $("reset").disabled = !page?.ok;
+    let message;
+    let kind = "";
+    if (!page?.ok) message = "当前页面不可转换";
+    else if (!settings.enabled) message = "自动转换已停用";
+    else if (page.paused) message = "正在显示原文，点击「用 AI 转换本页」恢复转换";
+    else if (!H2HSettings.canRequest(settings)) {
+      message = "请先打开设置，填写模型和 API 连接信息";
+      kind = "warn";
+    } else if (page.error) {
+      message = "部分段落未转换 · " + page.error;
+      kind = "error";
+    } else if (page.busy) message = "AI 转换中…";
+    else message = page.changed ? "已替换 " + page.changed + " 处文本" : "已启用 · 当前显示原文";
+    $("status").textContent = message;
+    $("status").className = "status " + kind;
   }
 
-  const statusEl = $("status");
-  const renderStatus = () => {
-    if (!s.apiKey) {
-      statusEl.textContent = "尚未设置 API Key，请先打开设置";
-      statusEl.className = "status warn";
-      return;
+  async function refresh() {
+    if (tab?.id != null) {
+      page = await chrome.tabs.sendMessage(tab.id, { type: "PING" }, { frameId: 0 }).catch(() => null);
     }
-    if (!ping || !ping.ok) {
-      statusEl.textContent = "当前页面不可转换（如 chrome:// 页面）";
-      statusEl.className = "status";
-      return;
-    }
-    if (!s.enabled) {
-      statusEl.textContent = "已停用";
-      statusEl.className = "status";
-      return;
-    }
-    if (ping.refined) {
-      statusEl.textContent = "已启用 · AI 精修完成";
-      statusEl.className = "status";
-      return;
-    }
-    if (ping.error === "NO_KEY") {
-      statusEl.textContent = "尚未设置 API Key，请先打开设置";
-      statusEl.className = "status warn";
-      return;
-    }
-    if (ping.error) {
-      statusEl.textContent = `出错：${ping.error}`;
-      statusEl.className = "status error";
-      return;
-    }
-    statusEl.textContent = ping.busy
-      ? `转换中…（已完成 ${ping.convertedCount} 段）`
-      : `已启用 · 已转换 ${ping.convertedCount} 段`;
-    statusEl.className = "status";
-  };
-  renderStatus();
+    render();
+  }
+  async function command(type) {
+    if (tab?.id == null) return;
+    await chrome.tabs.sendMessage(tab.id, { type }).catch(() => {});
+    await refresh();
+  }
 
+  $("convert").addEventListener("click", () => command("CONVERT_NOW"));
+  $("reset").addEventListener("click", () => command("RESET_PAGE"));
   $("toggle").addEventListener("click", async () => {
-    s.enabled = !s.enabled;
-    await chrome.storage.local.set({ enabled: s.enabled });
-    $("toggle").textContent = s.enabled ? "停用" : "启用";
-    $("toggle").classList.toggle("primary", !s.enabled);
-    renderStatus();
+    settings.enabled = !settings.enabled;
+    await chrome.storage.local.set({ enabled: settings.enabled });
+    await refresh();
   });
-
-  $("convert").addEventListener("click", async () => {
-    if (!tab || tab.id == null) return;
-    try {
-      const resp = await chrome.tabs.sendMessage(tab.id, { type: "CONVERT_NOW" });
-      if (resp?.ok) {
-        ping = { ...ping, busy: false, convertedCount: resp.convertedCount, error: resp.error };
-        renderStatus();
-      }
-    } catch {
-      ping = null;
-      renderStatus();
-    }
-  });
-
-  $("refine").addEventListener("click", async () => {
-    if (!tab || tab.id == null) return;
-    if (!s.apiKey) return;
-    $("refine").disabled = true;
-    try {
-      const resp = await chrome.tabs.sendMessage(tab.id, { type: "REFINE" });
-      if (resp?.ok) {
-        ping = {
-          ...ping,
-          busy: false,
-          convertedCount: resp.convertedCount,
-          refined: resp.refined,
-          error: resp.error,
-        };
-        renderStatus();
-      } else if (resp?.error === "BUSY") {
-        statusEl.textContent = "正在转换中，请稍候再试";
-        statusEl.className = "status warn";
-      }
-    } catch {
-      ping = null;
-      renderStatus();
-    } finally {
-      $("refine").disabled = !s.apiKey;
-    }
-  });
-
-  $("reset").addEventListener("click", async () => {
-    if (!tab || tab.id == null) return;
-    try {
-      await chrome.tabs.sendMessage(tab.id, { type: "RESET_PAGE" });
-      ping = { ...ping, convertedCount: 0, error: "", refined: false };
-      renderStatus();
-    } catch {
-      ping = null;
-      renderStatus();
-    }
-  });
-
   $("options").addEventListener("click", () => chrome.runtime.openOptionsPage());
+  await refresh();
+  setInterval(refresh, 800);
 }
 
 main();
