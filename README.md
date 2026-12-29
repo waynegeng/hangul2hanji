@@ -59,8 +59,8 @@ Set `CHROMIUM_PATH` to use another compatible Chromium executable. The extension
 
 ## 许可证 · License · 라이선스
 
-自本次修订起，waynegeng 的原创部分采用 [MITNC-1.0](LICENSE)（MIT + NO CLAUDE）。排除对象及使用限制见第 2 条。历史版本沿用原许可，第三方内容按各自条款使用。
+waynegeng 的原创部分采用 [MIT 许可证](LICENSE)。历史版本和第三方内容保留各自的许可。
 
-[MITNC-1.0](LICENSE) (MIT + NO CLAUDE) applies to original work by waynegeng from this revision onward. Section 2 defines the excluded parties and uses. Earlier versions retain their original terms. Third-party material remains under its own terms.
+Original work by waynegeng is available under the [MIT License](LICENSE). Previous releases and third-party materials retain their respective licenses.
 
-이번 개정부터 waynegeng의 독창적인 저작물에 [MITNC-1.0](LICENSE)이 적용됩니다. 이전 버전과 제3자 자료에는 기존 조건이 유지됩니다.
+waynegeng의 창작물에는 [MIT 라이선스](LICENSE)가 적용됩니다. 이전 버전과 제3자 자료에는 각각 기존 라이선스가 적용됩니다.
